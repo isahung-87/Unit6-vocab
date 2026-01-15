@@ -1,0 +1,482 @@
+import React, { useState, useEffect } from 'react';
+import { Bomb, Gem, CheckCircle, XCircle, RefreshCw, Trophy, ShieldCheck, Zap, AlertTriangle, FileText, Play } from 'lucide-react';
+
+// 第9課單字與片語資料庫
+const WORD_DATA = [
+  // 單字
+  { word: "biology", meaning: "生物學" },
+  { word: "unique", meaning: "獨特的；特有的" },
+  { word: "staff", meaning: "(全體) 工作人員，職員" },
+  { word: "interact", meaning: "互動，交流 (v.)" },
+  { word: "interaction", meaning: "互動，交流 (n.)" },
+  { word: "regular", meaning: "一般的，正常的" },
+  { word: "fee", meaning: "費用" },
+  { word: "discount", meaning: "打折扣；忽略" },
+  { word: "schedule", meaning: "行程表；安排" },
+  { word: "arrival", meaning: "抵達" },
+  { word: "tunnel", meaning: "隧道" },
+  { word: "souvenir", meaning: "紀念品" },
+  { word: "university", meaning: "大學" },
+  { word: "retire", meaning: "退休" },
+  { word: "retired", meaning: "退休的" },
+  { word: "retirement", meaning: "退休生活" },
+  { word: "last", meaning: "持續" },
+  { word: "memory", meaning: "回憶；記憶力" },
+  { word: "unforgettable", meaning: "難忘的" },
+  { word: "adventure", meaning: "冒險" },
+  { word: "generation", meaning: "世代，一代" },
+  // 片語
+  { word: "hurry up", meaning: "趕快" },
+  { word: "used to", meaning: "過去曾經" },
+  { word: "fall asleep", meaning: "睡著" },
+  { word: "watch over", meaning: "保護；照顧" }
+];
+
+// 格子類型定義
+type TileType = 'safe' | 'mine' | 'bonus';
+
+interface Tile {
+  id: number;
+  wordData: { word: string; meaning: string };
+  type: TileType;
+  isRevealed: boolean;
+  claimedBy: 1 | 2 | null; // 誰拿下了這一格
+}
+
+const VocabularyMinesweeper = () => {
+  const [grid, setGrid] = useState<Tile[]>([]);
+  const [currentPlayer, setCurrentPlayer] = useState<1 | 2>(1);
+  const [scores, setScores] = useState({ 1: 0, 2: 0 });
+  // 'intro' 狀態來顯示規則說明
+  const [gameStatus, setGameStatus] = useState<'intro' | 'playing' | 'finished'>('intro');
+  
+  // Modal 狀態
+  const [selectedTile, setSelectedTile] = useState<Tile | null>(null);
+  const [showModal, setShowModal] = useState(false);
+  const [turnMessage, setTurnMessage] = useState<string | null>(null);
+  
+  // 選擇題相關狀態
+  const [currentOptions, setCurrentOptions] = useState<string[]>([]);
+  const [processingState, setProcessingState] = useState<'waiting' | 'correct' | 'wrong' | null>(null);
+  const [selectedOptionIndex, setSelectedOptionIndex] = useState<number | null>(null);
+
+  // 震動函數
+  const triggerVibration = (pattern: number | number[]) => {
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate(pattern);
+    }
+  };
+
+  // 初始化遊戲
+  const initGame = () => {
+    // 1. 隨機選取 16 個單字 (4x4)
+    const shuffledAllWords = [...WORD_DATA].sort(() => Math.random() - 0.5);
+    const gameWords = shuffledAllWords.slice(0, 16);
+    
+    // 2. 分配屬性 (16格: 3個寶藏, 4個地雷, 9個安全)
+    const types: TileType[] = [
+      'bonus', 'bonus', 'bonus',
+      'mine', 'mine', 'mine', 'mine',
+      'safe', 'safe', 'safe', 'safe', 'safe', 'safe', 'safe', 'safe', 'safe'
+    ];
+    const shuffledTypes = types.sort(() => Math.random() - 0.5);
+
+    // 3. 組合格子
+    const newGrid = gameWords.map((word, index) => ({
+      id: index,
+      wordData: word,
+      type: shuffledTypes[index],
+      isRevealed: false,
+      claimedBy: null
+    }));
+
+    setGrid(newGrid);
+    setScores({ 1: 0, 2: 0 });
+    setCurrentPlayer(1);
+    setGameStatus('playing');
+    setTurnMessage(null);
+    triggerVibration(50); // 開始震動提示
+  };
+
+  // 檢查遊戲是否結束
+  useEffect(() => {
+    if (gameStatus === 'playing' && grid.length > 0 && grid.every(t => t.isRevealed)) {
+      setGameStatus('finished');
+      triggerVibration([100, 50, 100, 50, 200]); // 結束震動
+    }
+  }, [grid, gameStatus]);
+
+  // 洗牌陣列
+  const shuffleArray = (array: any[]) => {
+    return [...array].sort(() => Math.random() - 0.5);
+  };
+
+  // 處理點擊格子：生成選項
+  const handleTileClick = (tile: Tile) => {
+    if (tile.isRevealed || gameStatus === 'finished') return;
+    
+    // 生成選項
+    const correctMeaning = tile.wordData.meaning;
+    
+    // 從資料庫找其他錯誤選項 (排除正確答案)
+    const otherMeanings = WORD_DATA
+      .filter(w => w.meaning !== correctMeaning)
+      .map(w => w.meaning);
+    
+    // 隨機選2個錯誤選項
+    const wrongOptions = shuffleArray(otherMeanings).slice(0, 2);
+    
+    // 混合併洗牌
+    const options = shuffleArray([correctMeaning, ...wrongOptions]);
+    
+    setCurrentOptions(options);
+    setSelectedTile(tile);
+    setProcessingState('waiting');
+    setSelectedOptionIndex(null);
+    setShowModal(true);
+  };
+
+  // 處理學生選擇答案
+  const handleOptionSelect = (option: string, index: number) => {
+    if (processingState !== 'waiting' || !selectedTile) return;
+
+    setSelectedOptionIndex(index);
+    const isCorrect = option === selectedTile.wordData.meaning;
+
+    if (isCorrect) {
+      setProcessingState('correct');
+      // 答對震動：短震兩下
+      triggerVibration([50, 50, 50]);
+      setTimeout(() => finalizeTurn(true), 1000);
+    } else {
+      setProcessingState('wrong');
+      // 答錯震動：長震一下
+      triggerVibration(200);
+      setTimeout(() => finalizeTurn(false), 1500);
+    }
+  };
+
+  const finalizeTurn = (isCorrect: boolean) => {
+    if (!selectedTile) return;
+
+    if (isCorrect) {
+      // 答對了：揭開格子並計算分數
+      let points = 0;
+      let message = "";
+
+      if (selectedTile.type === 'safe') {
+        points = 1;
+        message = "安全區！得 1 分";
+      } else if (selectedTile.type === 'bonus') {
+        points = 2;
+        message = "發現寶藏！得 2 分";
+        // 寶藏震動：連續短震
+        triggerVibration([100, 50, 100, 50, 100]);
+      } else if (selectedTile.type === 'mine') {
+        points = -1;
+        message = "踩到地雷！扣 1 分";
+        // 地雷震動：強烈長震
+        triggerVibration([500, 100, 500]);
+      }
+
+      // 更新分數
+      setScores(prev => ({
+        ...prev,
+        [currentPlayer]: prev[currentPlayer] + points
+      }));
+
+      // 更新格子狀態
+      setGrid(prev => prev.map(t => 
+        t.id === selectedTile.id 
+          ? { ...t, isRevealed: true, claimedBy: currentPlayer } 
+          : t
+      ));
+      
+      setTurnMessage(`玩家 ${currentPlayer} 答對！${message}`);
+    } else {
+      // 答錯了：換人，格子不揭開
+      setTurnMessage(`玩家 ${currentPlayer} 答錯了，換人！`);
+    }
+
+    // 關閉 Modal 並切換玩家
+    setShowModal(false);
+    setSelectedTile(null);
+    setCurrentPlayer(prev => prev === 1 ? 2 : 1);
+  };
+
+  const getTileContent = (tile: Tile) => {
+    if (!tile.isRevealed) {
+      return <span className="text-3xl font-bold text-slate-600 opacity-20">{tile.id + 1}</span>;
+    }
+
+    switch (tile.type) {
+      case 'mine':
+        return (
+          <div className="flex flex-col items-center animate-bounce">
+            <Bomb size={24} className="text-red-600 drop-shadow-[0_0_10px_rgba(220,38,38,0.8)] mb-1" />
+            <span className="text-[10px] font-bold text-red-500">-1</span>
+          </div>
+        );
+      case 'bonus':
+        return (
+          <div className="flex flex-col items-center animate-pulse">
+            <Gem size={24} className="text-cyan-400 drop-shadow-[0_0_10px_rgba(34,211,238,0.8)] mb-1" />
+            <span className="text-[10px] font-bold text-cyan-300">+2</span>
+          </div>
+        );
+      case 'safe':
+        return (
+          <div className="flex flex-col items-center">
+            <ShieldCheck size={24} className="text-emerald-500 drop-shadow-[0_0_8px_rgba(16,185,129,0.6)] mb-1" />
+            <span className="text-[10px] font-bold text-emerald-400">+1</span>
+          </div>
+        );
+    }
+  };
+
+  const getTileColor = (tile: Tile) => {
+    if (!tile.isRevealed) return "bg-slate-800 hover:bg-slate-700 border-slate-600 shadow-inner";
+    if (tile.claimedBy === 1) return "bg-slate-900 border-orange-500/50 shadow-[inset_0_0_20px_rgba(249,115,22,0.2)]"; // Player 1
+    return "bg-slate-900 border-purple-500/50 shadow-[inset_0_0_20px_rgba(168,85,247,0.2)]"; // Player 2
+  };
+
+  // 選項按鈕的樣式 (Dark Mode)
+  const getOptionStyle = (option: string, index: number) => {
+    const baseStyle = "w-full p-4 rounded-xl font-bold text-lg transition-all border-2 mb-3 text-left flex justify-between items-center backdrop-blur-sm";
+    
+    if (processingState === 'waiting') {
+      return `${baseStyle} bg-slate-800/80 border-slate-700 hover:bg-indigo-900/50 hover:border-indigo-500 text-slate-200`;
+    }
+
+    if (selectedTile && option === selectedTile.wordData.meaning) {
+        return `${baseStyle} bg-emerald-900/80 border-emerald-500 text-emerald-300 shadow-[0_0_15px_rgba(16,185,129,0.3)] transform scale-[1.02]`;
+    }
+
+    if (index === selectedOptionIndex && processingState === 'wrong') {
+        return `${baseStyle} bg-red-900/80 border-red-500 text-red-300 opacity-90`;
+    }
+
+    return `${baseStyle} bg-slate-900/50 border-slate-800 text-slate-600 opacity-40`;
+  };
+
+  // 渲染開場畫面 (Intro Screen)
+  if (gameStatus === 'intro') {
+    return (
+      <div className="min-h-screen bg-slate-950 p-4 md:p-8 font-sans flex items-center justify-center">
+        <div className="max-w-2xl w-full bg-slate-900/80 border border-slate-700 rounded-3xl p-8 shadow-2xl relative overflow-hidden backdrop-blur-md">
+           {/* Background Decoration */}
+           <div className="absolute -top-10 -right-10 w-48 h-48 bg-indigo-500/20 rounded-full blur-3xl"></div>
+           <div className="absolute -bottom-10 -left-10 w-48 h-48 bg-red-500/10 rounded-full blur-3xl"></div>
+
+           <div className="relative z-10 text-center">
+             <div className="inline-block p-4 bg-slate-800 rounded-full mb-6 border border-slate-700 shadow-lg">
+                <FileText size={48} className="text-indigo-400" />
+             </div>
+             
+             <h1 className="text-4xl font-black text-white mb-2 tracking-tight">機密任務簡報</h1>
+             <p className="text-slate-400 mb-8 font-bold tracking-widest text-sm uppercase">Mission Briefing: Unit 6 Vocabulary</p>
+
+             <div className="space-y-6 text-left bg-slate-950/50 p-6 rounded-2xl border border-slate-800 mb-8">
+               <div className="flex items-start gap-4">
+                 <div className="bg-slate-800 p-2 rounded-lg shrink-0">
+                   <Zap className="text-yellow-400" size={24} />
+                 </div>
+                 <div>
+                   <h3 className="text-slate-200 font-bold text-lg mb-1">回合制對決 (4x4 擴大戰場)</h3>
+                   <p className="text-slate-400 text-sm">兩位特務輪流選擇區域。必須答對單字意思才能執行掃描。</p>
+                 </div>
+               </div>
+
+               <div className="flex items-start gap-4">
+                 <div className="bg-slate-800 p-2 rounded-lg shrink-0">
+                   <AlertTriangle className="text-red-400" size={24} />
+                 </div>
+                 <div>
+                   <h3 className="text-slate-200 font-bold text-lg mb-1">區域風險評估 (16格)</h3>
+                   <ul className="text-slate-400 text-sm space-y-2 mt-2">
+                     <li className="flex items-center gap-2"><ShieldCheck size={16} className="text-emerald-500"/> <span className="text-emerald-300 font-bold">安全區域 (9格)</span>：獲得 1 分</li>
+                     <li className="flex items-center gap-2"><Gem size={16} className="text-cyan-400"/> <span className="text-cyan-300 font-bold">隱藏寶藏 (3格)</span>：獲得 2 分</li>
+                     <li className="flex items-center gap-2"><Bomb size={16} className="text-red-500"/> <span className="text-red-400 font-bold">爆炸地雷 (4格)</span>：扣除 1 分</li>
+                   </ul>
+                 </div>
+               </div>
+             </div>
+
+             <button 
+               onClick={initGame}
+               className="w-full py-4 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold text-xl flex items-center justify-center transition-all shadow-lg hover:shadow-indigo-500/30 group border border-indigo-400/50"
+             >
+               <Play size={24} className="mr-3 fill-current group-hover:scale-110 transition-transform" />
+               接受任務 (START MISSION)
+             </button>
+           </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 渲染遊戲主畫面
+  return (
+    <div className="min-h-screen bg-slate-950 p-4 md:p-8 font-sans selection:bg-indigo-500/30">
+      <div className="max-w-3xl mx-auto">
+        
+        {/* Header */}
+        <div className="text-center mb-8 relative">
+          <div className="absolute top-0 left-1/2 -translate-x-1/2 w-32 h-32 bg-indigo-500/20 rounded-full blur-3xl -z-10"></div>
+          <h1 className="text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r from-slate-200 to-slate-400 mb-2 tracking-wider uppercase">
+            踩地雷 <span className="text-indigo-500">v.s.</span> 危機
+          </h1>
+          <p className="text-indigo-300/80 text-sm font-medium tracking-widest">第6課單字複習 • 生存模式</p>
+        </div>
+
+        {/* Scoreboard */}
+        <div className="flex justify-between items-center mb-8 bg-slate-900/80 backdrop-blur-md p-5 rounded-2xl border border-slate-800 shadow-2xl">
+          <div className={`flex flex-col items-center p-3 rounded-xl w-1/3 transition-all duration-500 ${currentPlayer === 1 ? 'bg-orange-900/20 border border-orange-500/50 shadow-[0_0_15px_rgba(249,115,22,0.15)]' : 'opacity-50'}`}>
+            <span className="text-orange-400 text-xs font-bold tracking-widest mb-1 uppercase">Player 1</span>
+            <span className="text-4xl font-black text-orange-500 drop-shadow-lg">{scores[1]}</span>
+          </div>
+
+          <div className="flex flex-col items-center w-1/3">
+            {gameStatus === 'finished' ? (
+              <div className="text-center animate-bounce">
+                <Trophy size={36} className="text-yellow-500 mx-auto mb-2 drop-shadow-[0_0_10px_rgba(234,179,8,0.6)]" />
+                <span className="font-bold text-yellow-500 text-sm">
+                  {scores[1] > scores[2] ? "P1 倖存!" : scores[2] > scores[1] ? "P2 倖存!" : "平局倖存"}
+                </span>
+              </div>
+            ) : (
+              <div className="text-center">
+                <span className="text-[10px] text-slate-500 uppercase tracking-widest mb-2 block">Current Turn</span>
+                <div className={`inline-flex items-center justify-center w-12 h-12 rounded-full border-2 ${currentPlayer === 1 ? 'border-orange-500 bg-orange-500/10' : 'border-purple-500 bg-purple-500/10'}`}>
+                  <span className={`text-xl font-bold ${currentPlayer === 1 ? 'text-orange-500' : 'text-purple-500'}`}>
+                    P{currentPlayer}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className={`flex flex-col items-center p-3 rounded-xl w-1/3 transition-all duration-500 ${currentPlayer === 2 ? 'bg-purple-900/20 border border-purple-500/50 shadow-[0_0_15px_rgba(168,85,247,0.15)]' : 'opacity-50'}`}>
+            <span className="text-purple-400 text-xs font-bold tracking-widest mb-1 uppercase">Player 2</span>
+            <span className="text-4xl font-black text-purple-500 drop-shadow-lg">{scores[2]}</span>
+          </div>
+        </div>
+
+        {/* Message Banner */}
+        <div className="h-12 mb-2 flex items-center justify-center">
+          {turnMessage && (
+            <div className={`px-4 py-2 text-center rounded-lg text-sm font-bold tracking-wide animate-fade-in shadow-lg border ${turnMessage.includes('答錯') || turnMessage.includes('地雷') ? 'bg-red-950/80 border-red-900 text-red-400' : 'bg-indigo-950/80 border-indigo-900 text-indigo-300'}`}>
+              {turnMessage}
+            </div>
+          )}
+        </div>
+
+        {/* Grid - 改為 grid-cols-4 */}
+        <div className="grid grid-cols-4 gap-2 md:gap-3 mb-8 p-4 bg-slate-900/50 rounded-2xl border border-slate-800">
+          {grid.map((tile) => (
+            <button
+              key={tile.id}
+              onClick={() => handleTileClick(tile)}
+              disabled={tile.isRevealed || gameStatus === 'finished'}
+              className={`
+                h-20 md:h-24 rounded-xl border-b-4 transition-all duration-300 flex flex-col items-center justify-center relative overflow-hidden group
+                ${getTileColor(tile)}
+                ${!tile.isRevealed && gameStatus !== 'finished' ? 'active:border-b-0 active:translate-y-1 cursor-pointer hover:shadow-[0_0_15px_rgba(99,102,241,0.15)] hover:border-slate-500' : 'cursor-default border-b-0 translate-y-1'}
+              `}
+            >
+              {/* Scanline effect for unrevealed tiles */}
+              {!tile.isRevealed && (
+                <div className="absolute inset-0 bg-gradient-to-b from-transparent via-white/5 to-transparent opacity-0 group-hover:opacity-100 translate-y-[-100%] group-hover:translate-y-[100%] transition-transform duration-1000 pointer-events-none"></div>
+              )}
+              
+              {getTileContent(tile)}
+              
+              {tile.isRevealed && (
+                <span className="text-[10px] md:text-xs font-bold text-slate-400 mt-1 text-center px-1 truncate w-full z-10 drop-shadow-md">
+                  {tile.wordData.word}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+
+        {/* Reset Button */}
+        <button 
+          onClick={initGame}
+          className="w-full py-4 bg-gradient-to-r from-slate-800 to-slate-900 text-slate-300 rounded-xl font-bold flex items-center justify-center hover:from-slate-700 hover:to-slate-800 hover:text-white transition-all border border-slate-700 shadow-lg group"
+        >
+          <RefreshCw size={20} className="mr-2 group-hover:rotate-180 transition-transform duration-500" />
+          重置戰場 (SHUFFLE)
+        </button>
+
+        {/* Question Modal */}
+        {showModal && selectedTile && (
+          <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-in fade-in duration-200">
+            <div className="bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl max-w-md w-full p-6 relative overflow-hidden">
+              
+              {/* Background Decoration */}
+              <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2"></div>
+
+              {/* Question Header */}
+              <div className="text-center mb-8 relative z-10">
+                <div className="inline-flex items-center gap-2 px-3 py-1 bg-slate-800 text-slate-400 rounded-full text-xs font-bold mb-4 border border-slate-700">
+                   <Zap size={12} className="text-yellow-500" />
+                   Player {currentPlayer} 任務：解碼單字
+                </div>
+                <h2 className="text-4xl font-black text-white mb-4 tracking-tight drop-shadow-lg">{selectedTile.wordData.word}</h2>
+                <div className="h-1 w-24 bg-gradient-to-r from-transparent via-indigo-500 to-transparent mx-auto rounded-full"></div>
+              </div>
+
+              {/* Options List */}
+              <div className="space-y-2 relative z-10">
+                {currentOptions.map((option, index) => (
+                  <button
+                    key={index}
+                    onClick={() => handleOptionSelect(option, index)}
+                    disabled={processingState !== 'waiting'}
+                    className={getOptionStyle(option, index)}
+                  >
+                    <span className="tracking-wide">{option}</span>
+                    
+                    {/* Feedback Icons */}
+                    {processingState !== 'waiting' && option === selectedTile.wordData.meaning && (
+                      <CheckCircle className="text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.8)]" size={24} />
+                    )}
+                    {processingState === 'wrong' && index === selectedOptionIndex && (
+                      <XCircle className="text-red-500 drop-shadow-[0_0_8px_rgba(239,68,68,0.8)]" size={24} />
+                    )}
+                  </button>
+                ))}
+              </div>
+              
+              <div className="mt-6 text-center h-6">
+                 {processingState === 'correct' && <p className="text-emerald-400 font-bold animate-pulse text-sm">解碼成功！偵測區域中...</p>}
+                 {processingState === 'wrong' && <p className="text-red-500 font-bold animate-pulse text-sm">解碼失敗！更換操作員...</p>}
+                 {processingState === 'waiting' && <p className="text-xs text-slate-500 uppercase tracking-widest">Awaiting Input...</p>}
+              </div>
+            </div>
+          </div>
+        )}
+        
+        {/* Legend */}
+        <div className="mt-8 flex justify-center gap-6 text-xs text-slate-500 font-medium">
+          <div className="flex items-center gap-2 bg-slate-900/50 px-3 py-1 rounded-full border border-slate-800">
+            <ShieldCheck size={14} className="text-emerald-500"/> 
+            <span>安全 (9)</span>
+          </div>
+          <div className="flex items-center gap-2 bg-slate-900/50 px-3 py-1 rounded-full border border-slate-800">
+            <Gem size={14} className="text-cyan-400"/> 
+            <span>寶藏 (3)</span>
+          </div>
+          <div className="flex items-center gap-2 bg-slate-900/50 px-3 py-1 rounded-full border border-slate-800">
+            <Bomb size={14} className="text-red-500"/> 
+            <span>地雷 (4)</span>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  );
+};
+
+export default VocabularyMinesweeper;
